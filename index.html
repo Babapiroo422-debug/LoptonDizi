@@ -58,9 +58,9 @@ async function show(id){
   $('m').innerHTML=`<h2>${esc(s.title)}</h2><p>${esc(s.description)}</p>
   <div class="row"><button id="f">${favs.has(id)?'★ Favoride':'☆ Favoriye ekle'}</button><select id="se">${seasons.map(n=>`<option value="${n}">${n}. Sezon</option>`).join('')}</select></div>
   <div id="p"></div><div class="row" id="el"></div>`;
-  const play=e=>{$('p').innerHTML=`<iframe src="https://www.youtube.com/embed/${esc(e.youtube_id)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><p>${e.season}. Sezon ${e.number}. Bölüm</p>`;try{localStorage.setItem('son'+id,e.id)}catch{}};
+  const play=e=>{$('p').innerHTML=`<iframe src="https://www.youtube.com/embed/${e.youtube_id.length>11?'videoseries?list=':''}${esc(e.youtube_id)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><p>${e.season}. Sezon ${e.youtube_id.length>11?'(oynatma listesi)':e.number+'. Bölüm'}</p>`;try{localStorage.setItem('son'+id,e.id)}catch{}};
   const fill=()=>{const list=eps.filter(e=>e.season===+$('se').value);
-    $('el').innerHTML=list.map(e=>`<button data-e="${e.id}">${e.number}. Bölüm</button>`).join('')||'Bölüm eklenmedi.';
+    $('el').innerHTML=list.map(e=>`<button data-e="${e.id}">${e.youtube_id.length>11?'Tüm sezon':e.number+'. Bölüm'}</button>`).join('')||'Bölüm eklenmedi.';
     $('el').querySelectorAll('button').forEach(b=>b.onclick=()=>play(eps.find(e=>e.id===+b.dataset.e)))};
   const l=eps.find(e=>e.id===last);if(l){$('se').value=l.season;play(l)}
   $('se').onchange=fill;fill();
@@ -76,17 +76,47 @@ function login(){
 function panel(){
   const opt=series.map(s=>`<option value="${s.id}">${esc(s.title)}</option>`).join('');
   $('m').innerHTML=`<h2>Admin paneli</h2>
+  <h3>Kanaldan içe aktar</h3><div class="row"><input id="key" type="password" placeholder="YouTube API anahtarı"><input id="ch" placeholder="@kanaladi"><button id="getl" class="a">Listeleri getir</button></div><div id="pls"></div><div class="row"><button id="more" hidden>Daha fazla</button><button id="imp" class="a" hidden>Seçilenleri ekle</button></div>
   <h3>Dizi ekle</h3><div class="row"><input id="t" placeholder="Ad"><input id="po" placeholder="Afiş URL"><input id="d" placeholder="Açıklama"><button id="b1" class="a">Ekle</button></div>
-  <h3>Bölüm ekle</h3><div class="row"><select id="sid">${opt}</select><input id="sn" type="number" min="1" placeholder="Sezon"><input id="en" type="number" min="1" placeholder="Bölüm"><input id="y" placeholder="Resmi YouTube linki"><button id="b2" class="a">Ekle</button></div>
+  <h3>Bölüm ekle</h3><div class="row"><select id="sid">${opt}</select><input id="sn" type="number" min="1" placeholder="Sezon"><input id="en" type="number" min="1" placeholder="Bölüm"><input id="y" placeholder="Resmi YouTube video veya oynatma listesi linki"><button id="b2" class="a">Ekle</button></div>
   <h3>Anons yayınla</h3><div class="row"><input id="n" placeholder="Bu dizi bu hafta yayınlanmayacak"><button id="b3" class="a">Yayınla</button></div>
   <h3>Sil</h3><div class="row"><select id="del">${opt}</select><button id="b4">Diziyi sil</button><button id="b5">Tüm anonsları sil</button></div>`;
   const done=async r=>{if(r.error)return alert(r.error.message);alert('Kaydedildi');await load();panel()};
+  importer();
   $('b1').onclick=async()=>done(await db.from('series').insert({title:$('t').value.trim(),poster:$('po').value.trim(),description:$('d').value}));
-  $('b2').onclick=async()=>{const m=$('y').value.match(/(?:v=|youtu\.be\/|embed\/)([\w-]{11})/);if(!m)return alert('Geçerli bir YouTube linki gir');
+  $('b2').onclick=async()=>{const v=$('y').value,m=v.match(/[?&]list=([\w-]{12,})/)||v.match(/(?:v=|youtu\.be\/|embed\/)([\w-]{11})/);if(!m)return alert('Geçerli bir YouTube linki gir');
     done(await db.from('episodes').insert({series_id:+$('sid').value,season:+$('sn').value,number:+$('en').value,youtube_id:m[1]}))};
   $('b3').onclick=async()=>done(await db.from('news').insert({body:$('n').value.trim()}));
   $('b4').onclick=async()=>confirm('Dizi ve bölümleri silinsin mi?')&&done(await db.from('series').delete().eq('id',+$('del').value));
   $('b5').onclick=async()=>confirm('Anonslar silinsin mi?')&&done(await db.from('news').delete().gt('id',0));
+}
+function importer(){
+  let cid,next='';
+  try{$('key').value=localStorage.getItem('ytkey')||''}catch{}
+  const yt=async(path,p)=>{const r=await fetch('https://www.googleapis.com/youtube/v3/'+path+'?'+new URLSearchParams({...p,key:$('key').value.trim()}));const j=await r.json();if(!r.ok)throw Error(j.error?.message||'YouTube hatası');return j};
+  const list=async()=>{const j=await yt('playlists',{part:'snippet,contentDetails',channelId:cid,maxResults:50,pageToken:next});
+    next=j.nextPageToken||'';$('more').hidden=!next;$('imp').hidden=false;
+    $('pls').insertAdjacentHTML('beforeend',j.items.map(p=>{const t=p.snippet.title,s=t.match(/(\d+)\s*\.?\s*sezon|sezon\s*(\d+)/i);
+      return `<div class="row pl" data-id="${esc(p.id)}" data-img="${esc(p.snippet.thumbnails?.high?.url||'')}"><label><input type="checkbox"> ${esc(t)} (${p.contentDetails.itemCount} video)</label><input class="nm" value="${esc(t.split(/\s*(?:[|–-]|\d+\s*\.?\s*sezon|sezon)/i)[0].trim()||t)}" aria-label="Dizi adı"><input class="sz" type="number" min="1" value="${s?s[1]||s[2]:1}" aria-label="Sezon"></div>`}).join(''))};
+  $('getl').onclick=async()=>{try{
+    try{localStorage.setItem('ytkey',$('key').value.trim())}catch{}
+    const v=$('ch').value.trim().replace(/\/+$/,'').split('/').pop();
+    const j=await yt('channels',{part:'id',...(/^UC[\w-]{22}$/.test(v)?{id:v}:{forHandle:v})});
+    if(!j.items?.length)throw Error('Kanal bulunamadı');
+    cid=j.items[0].id;next='';$('pls').innerHTML='';await list();
+  }catch(e){alert(e.message)}};
+  $('more').onclick=()=>list().catch(e=>alert(e.message));
+  $('imp').onclick=async()=>{let n=0;const hata=[];
+    for(const row of document.querySelectorAll('.pl')){
+      if(!row.querySelector('[type=checkbox]').checked)continue;
+      const title=row.querySelector('.nm').value.trim(),season=+row.querySelector('.sz').value;
+      let s=series.find(x=>x.title.toLocaleLowerCase('tr')===title.toLocaleLowerCase('tr'));
+      if(!s){const r=await db.from('series').insert({title,poster:row.dataset.img}).select().single();if(r.error){hata.push(title);continue}s=r.data;series.push(s)}
+      else if(!s.poster){await db.from('series').update({poster:row.dataset.img}).eq('id',s.id)}
+      const r=await db.from('episodes').insert({series_id:s.id,season,number:1,youtube_id:row.dataset.id});
+      r.error?hata.push(title+' '+season+'. sezon'):n++;
+    }
+    alert(n+' sezon eklendi.'+(hata.length?' Eklenemeyen (zaten olabilir): '+hata.join(', '):''));await load();panel()};
 }
 $('logo').onclick=()=>{$('q').value='';home()};
 $('q').oninput=()=>home();
