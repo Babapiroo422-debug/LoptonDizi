@@ -66,7 +66,7 @@ async function show(id){
 }
 function login(){
   $('m').innerHTML=`<h2>E-posta ile giriş</h2><div class="row"><input id="em" type="email" placeholder="E-posta"><button id="go" class="a">Giriş bağlantısı gönder</button></div><p id="msg">Hesabın yoksa otomatik açılır.</p>`;
-  $('go').onclick=async()=>{const{error}=await db.auth.signInWithOtp({email:$('em').value,options:{emailRedirectTo:location.origin}});$('msg').textContent=error?error.message:'E-postandaki bağlantıya tıkla.'};
+  $('go').onclick=async()=>{const{error}=await db.auth.signInWithOtp({email:$('em').value.trim(),options:{emailRedirectTo:location.origin}});$('msg').textContent=error?error.message:'E-postandaki bağlantıya tıkla.'};
 }
 function panel(){
   const opt=series.map(s=>`<option value="${s.id}">${esc(s.title)}</option>`).join('');
