@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoptonDizi</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#141021;color:#f2eefc;font:16px/1.5 system-ui,sans-serif}
+header,main{max-width:1000px;margin:auto;padding:16px}
+header{display:flex;gap:10px;flex-wrap:wrap;align-items:center}h1{margin:0 auto 0 0;color:#ffcb47;cursor:pointer}
+input,select,textarea,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #4a4068;background:#201a33;color:inherit;max-width:100%}
+button{cursor:pointer}button.a{background:#ffcb47;color:#141021;border:0;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.card{cursor:pointer;background:#201a33;border:0;padding:0;overflow:hidden;text-align:left}
+.card img{width:100%;aspect-ratio:2/3;object-fit:cover;display:block}.card b{display:block;padding:8px}
+.news{border-left:4px solid #ffcb47;background:#201a33;padding:8px 12px;margin:0 0 8px}
+iframe{width:100%;aspect-ratio:16/9;border:0}.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+</style></head><body>
+<header><h1 id="logo">LoptonDizi</h1><input id="q" placeholder="Dizi ara"><button id="fav">Favorilerim</button><button id="adm" hidden>Admin</button><button id="auth" class="a">Giriş yap</button></header>
+<main id="m">Yükleniyor…</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// Bu iki değeri Supabase > Project Settings > API sayfasından al
+const db = supabase.createClient('https://qqzulogwwlojarqgisrm.supabase.co','sb_publishable_f6WAarxKRw9n0d1J0tvFxg_vruOzQCH');
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let user=null,admin=false,series=[],favs=new Set(),news=[];
+
+async function load(){
+  const s=await db.from('series').select('*').order('title');
+  if(s.error){$('m').textContent='Veri alınamadı. Supabase ayarlarını kontrol et.';return}
+  series=s.data;
+  news=(await db.from('news').select('*').order('created_at',{ascending:false}).limit(5)).data||[];
+  user=(await db.auth.getUser()).data.user;
+  favs=new Set();admin=false;
+  if(user){
+    favs=new Set(((await db.from('favorites').select('series_id')).data||[]).map(f=>f.series_id));
+    admin=(await db.rpc('is_admin')).data===true;
+  }
+  $('auth').textContent=user?'Çıkış yap':'Giriş yap';$('adm').hidden=!admin;
+  home();
+}
+function home(onlyFav){
+  const q=$('q').value.toLocaleLowerCase('tr');
+  const list=series.filter(s=>s.title.toLocaleLowerCase('tr').includes(q)&&(!onlyFav||favs.has(s.id)));
+  $('m').innerHTML=news.map(n=>`<p class="news">${esc(n.body)}</p>`).join('')+
+   `<div class="grid">${list.map(s=>`<button class="card" data-id="${s.id}"><img src="${esc(s.poster)}" alt=""><b>${esc(s.title)}</b></button>`).join('')||'Henüz dizi yok.'}</div>`;
+  document.querySelectorAll('.card').forEach(c=>c.onclick=()=>show(+c.dataset.id));
+}
+async function show(id){
+  const s=series.find(x=>x.id===id);
+  const eps=(await db.from('episodes').select('*').eq('series_id',id).order('season').order('number')).data||[];
+  const seasons=[...new Set(eps.map(e=>e.season))];
+  let last;try{last=+localStorage.getItem('son'+id)}catch{}
+  $('m').innerHTML=`<h2>${esc(s.title)}</h2><p>${esc(s.description)}</p>
+  <div class="row"><button id="f">${favs.has(id)?'★ Favoride':'☆ Favoriye ekle'}</button><select id="se">${seasons.map(n=>`<option value="${n}">${n}. Sezon</option>`).join('')}</select></div>
+  <div id="p"></div><div class="row" id="el"></div>`;
+  const play=e=>{$('p').innerHTML=`<iframe src="https://www.youtube.com/embed/${esc(e.youtube_id)}" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><p>${e.season}. Sezon ${e.number}. Bölüm</p>`;try{localStorage.setItem('son'+id,e.id)}catch{}};
+  const fill=()=>{const list=eps.filter(e=>e.season===+$('se').value);
+    $('el').innerHTML=list.map(e=>`<button data-e="${e.id}">${e.number}. Bölüm</button>`).join('')||'Bölüm eklenmedi.';
+    $('el').querySelectorAll('button').forEach(b=>b.onclick=()=>play(eps.find(e=>e.id===+b.dataset.e)))};
+  const l=eps.find(e=>e.id===last);if(l){$('se').value=l.season;play(l)}
+  $('se').onchange=fill;fill();
+  $('f').onclick=async()=>{if(!user)return login();
+    const r=favs.has(id)?await db.from('favorites').delete().eq('series_id',id).eq('user_id',user.id):await db.from('favorites').insert({series_id:id});
+    if(r.error)return alert(r.error.message);
+    favs.has(id)?favs.delete(id):favs.add(id);show(id)};
+}
+function login(){
+  $('m').innerHTML=`<h2>E-posta ile giriş</h2><div class="row"><input id="em" type="email" placeholder="E-posta"><button id="go" class="a">Giriş bağlantısı gönder</button></div><p id="msg">Hesabın yoksa otomatik açılır.</p>`;
+  $('go').onclick=async()=>{const{error}=await db.auth.signInWithOtp({email:$('em').value,options:{emailRedirectTo:location.origin}});$('msg').textContent=error?error.message:'E-postandaki bağlantıya tıkla.'};
+}
+function panel(){
+  const opt=series.map(s=>`<option value="${s.id}">${esc(s.title)}</option>`).join('');
+  $('m').innerHTML=`<h2>Admin paneli</h2>
+  <h3>Dizi ekle</h3><div class="row"><input id="t" placeholder="Ad"><input id="po" placeholder="Afiş URL"><input id="d" placeholder="Açıklama"><button id="b1" class="a">Ekle</button></div>
+  <h3>Bölüm ekle</h3><div class="row"><select id="sid">${opt}</select><input id="sn" type="number" min="1" placeholder="Sezon"><input id="en" type="number" min="1" placeholder="Bölüm"><input id="y" placeholder="Resmi YouTube linki"><button id="b2" class="a">Ekle</button></div>
+  <h3>Anons yayınla</h3><div class="row"><input id="n" placeholder="Bu dizi bu hafta yayınlanmayacak"><button id="b3" class="a">Yayınla</button></div>
+  <h3>Sil</h3><div class="row"><select id="del">${opt}</select><button id="b4">Diziyi sil</button><button id="b5">Tüm anonsları sil</button></div>`;
+  const done=async r=>{if(r.error)return alert(r.error.message);alert('Kaydedildi');await load();panel()};
+  $('b1').onclick=async()=>done(await db.from('series').insert({title:$('t').value.trim(),poster:$('po').value.trim(),description:$('d').value}));
+  $('b2').onclick=async()=>{const m=$('y').value.match(/(?:v=|youtu\.be\/|embed\/)([\w-]{11})/);if(!m)return alert('Geçerli bir YouTube linki gir');
+    done(await db.from('episodes').insert({series_id:+$('sid').value,season:+$('sn').value,number:+$('en').value,youtube_id:m[1]}))};
+  $('b3').onclick=async()=>done(await db.from('news').insert({body:$('n').value.trim()}));
+  $('b4').onclick=async()=>confirm('Dizi ve bölümleri silinsin mi?')&&done(await db.from('series').delete().eq('id',+$('del').value));
+  $('b5').onclick=async()=>confirm('Anonslar silinsin mi?')&&done(await db.from('news').delete().gt('id',0));
+}
+$('logo').onclick=()=>{$('q').value='';home()};
+$('q').oninput=()=>home();
+$('fav').onclick=()=>user?home(true):login();
+$('adm').onclick=panel;
+$('auth').onclick=async()=>{if(!user)return login();await db.auth.signOut();load()};
+load();
+</script></body></html>
